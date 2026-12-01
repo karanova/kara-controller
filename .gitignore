@@ -1,0 +1,15 @@
+# Build output
+build/
+*.apk
+*.idsig
+
+# Signing keys — never commit these
+*.keystore
+*.jks
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

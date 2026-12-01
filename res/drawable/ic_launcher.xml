@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon: dark rounded tile, green play triangle inside a ring of "sound" arcs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FF1C1C1E"
+        android:pathData="M12,2 L36,2 A10,10 0 0 1 46,12 L46,36 A10,10 0 0 1 36,46 L12,46 A10,10 0 0 1 2,36 L2,12 A10,10 0 0 1 12,2 Z" />
+    <path
+        android:strokeColor="#661ED760"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M33.5,14.5 A13.5,13.5 0 0 1 33.5,33.5 M14.5,33.5 A13.5,13.5 0 0 1 14.5,14.5" />
+    <path
+        android:fillColor="#FF1ED760"
+        android:pathData="M20,16.5 L32,24 L20,31.5 Z" />
+</vector>
