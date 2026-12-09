@@ -13,11 +13,19 @@ stays fast on old hardware.
 
 ## Features
 
-- **Now Playing** — large cover art, seek bar, play/pause, previous/next, shuffle, repeat, volume
+- **Now Playing** — large cover art over a full‑screen blurred copy of it (both cross‑fade when the song changes), seek bar, play/pause, previous/next, shuffle, repeat, volume
   (the device's volume keys control Spotify's volume), like/unlike, and swipe gestures on the cover.
 - **Display mode** — full‑screen cover with a slowly moving background in the album's colours; the screen
   stays on only while charging.
-- **Search** — songs, artists, albums and playlists, with artist and album pages.
+- **Idle screen** — when nothing has played for a while: big clock and date over a slowly moving background,
+  the weather for up to two cities (from [Open‑Meteo](https://open-meteo.com), no account or key; choose them in
+  Settings → Weather), and the paused song with a play button. It fades away by itself when music starts; tap to
+  close it. In Settings → Idle screen you can turn it off and choose when it opens (15 s–5 min with no music,
+  1–10 min or never when paused), how long the screen stays on while charging (always, 2 h, 1 h, 30 min or not at
+  all), moving colours or the blurred cover as background, and dimming at night (22:00–07:00).
+- **Washed‑out screen fix** (Settings) — more contrast and colour for cheap TN panels that show everything pale.
+- **Search** — songs, artists, albums and playlists, with artist and album pages. Before you type: recent
+  searches and recently played covers (tap to play).
 - **Library** — your playlists, Liked Songs and Recently Played.
 - **Lyrics** — time‑synced lyrics from [LRCLIB](https://lrclib.net) (free, open lyrics database); tap a line to jump.
 - **Up Next** and **Devices** — see the queue and move playback to another Spotify device.
@@ -70,7 +78,9 @@ Settings (gear icon in the dock) has **Sign out**; signing out also lets you cha
 
 - Your Spotify tokens are stored only on the device (app‑private storage).
 - The app talks only to Spotify (`accounts.spotify.com`, `api.spotify.com` and its image servers for cover art) and
-  LRCLIB (`lrclib.net`, track name/artist for lyrics). No analytics, no ads, no other servers.
+  LRCLIB (`lrclib.net`, track name/artist for lyrics) and, only if you choose a weather city, Open‑Meteo
+  (`api.open-meteo.com` with the city's coordinates, `geocoding-api.open-meteo.com` with the name you search).
+  No analytics, no ads, no other servers.
 - During sign‑in a small local web server listens on port 8890 — on `127.0.0.1` only, or, when you choose
   *Sign in from phone or computer*, for up to 10 minutes on your Wi‑Fi address too. In that case:
   - the helper page only opens with the random one‑time code shown on the device; other devices on the
@@ -108,6 +118,7 @@ updates must be signed with the same key.
 | `SpotifyClient.java` | Client ID, token storage and refresh, sleep timer. |
 | `AuroraView.java` | The animated, album‑coloured background of display mode. |
 | `Glyphs.java` | Line icons drawn in code (no image assets). |
+| `Weather.java` | Weather and city search from Open‑Meteo for the idle screen. |
 | `Slider.java` | Volume slider. |
 | `L.java` | Turkish/English strings: `L.t("Türkçe", "English")`. |
 

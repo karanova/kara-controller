@@ -46,8 +46,8 @@ final class AuroraView extends View {
     private long switchAt;
     private boolean dirty = true, playing = true;
     private final Runnable frameTick = new Runnable() { @Override public void run() { invalidate(); } };
-    private float t;
-    private long last;
+    private float t, speed = 1f;
+    private long last, frame = FRAME;
 
     AuroraView(Context c) {
         super(c);
@@ -66,6 +66,15 @@ final class AuroraView extends View {
 
     void setPlaying(boolean p) { playing = p; }
 
+    /** Milliseconds between frames (default 90). */
+    void setFrameDelay(long ms) { frame = ms; }
+
+    /** Drift speed multiplier (1 = default). */
+    void setSpeed(float s) { speed = s; }
+
+    /** Color filter applied when the buffer is stretched onto the screen (e.g. more contrast for washed-out panels). */
+    void setFilter(android.graphics.ColorFilter f) { up.setColorFilter(f); invalidate(); }
+
     @Override protected void onVisibilityChanged(View v, int vis) {
         super.onVisibilityChanged(v, vis);
         last = 0;
@@ -76,7 +85,7 @@ final class AuroraView extends View {
         long now = SystemClock.uptimeMillis();
         float dt = last == 0 ? 0 : Math.min(0.2f, (now - last) / 1000f);
         last = now;
-        t += dt * (playing ? 1f : 0.25f);
+        t += dt * speed * (playing ? 1f : 0.25f);
 
         float f = switchAt == 0 ? 1f : Math.min(1f, (now - switchAt) / (float) FADE);
         if (f < 1f || dirty) {
@@ -109,7 +118,7 @@ final class AuroraView extends View {
         dst.set(0, 0, getWidth(), getHeight());
         canvas.drawBitmap(buf, src, dst, up);
         removeCallbacks(frameTick);
-        if (isShown()) postDelayed(frameTick, FRAME);
+        if (isShown()) postDelayed(frameTick, frame);
     }
 
     /**

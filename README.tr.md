@@ -13,11 +13,19 @@ Kara Controller'ın çalıştığı cihazdan ses çıkmaz; o bir kumanda ve "şi
 
 ## Özellikler
 
-- **Çalıyor:** büyük kapak, ilerleme çubuğu, oynat/duraklat, önceki/sonraki, karıştır, tekrarla ve ses.
+- **Çalıyor:** büyük kapak ve arkada ekranı dolduran bulanık kopyası (şarkı değişince ikisi de yumuşakça geçer), ilerleme çubuğu, oynat/duraklat, önceki/sonraki, karıştır, tekrarla ve ses.
   Cihazın ses tuşları Spotify'ın sesini ayarlar. Beğenme ve kapak üzerinde kaydırma hareketleri de var.
 - **Ekran modu:** tam ekran kapak ve arkada albüm renklerinde yavaşça hareket eden bir arka plan.
   Ekran sadece şarjdayken açık kalır.
-- **Ara:** şarkı, sanatçı, albüm ve çalma listesi; sanatçı ve albüm sayfaları.
+- **Boşta ekranı:** bir süre müzik çalmazsa yavaşça hareket eden bir arka plan üzerinde büyük saat ve tarih,
+  en fazla iki şehrin hava durumu ([Open-Meteo](https://open-meteo.com), hesap veya anahtar gerekmez; şehirleri
+  Ayarlar → Hava durumu'ndan seçin) ve duraklatılan şarkı ile oynat düğmesi. Müzik başlayınca kendiliğinden
+  kaybolur, dokununca kapanır. Ayarlar → Boşta ekranı'ndan kapatılabilir; ne zaman açılacağı (müzik yokken
+  15 sn–5 dk, duraklatınca 1–10 dk veya hiç), şarjdayken ekranın ne kadar açık kalacağı (sürekli, 2 sa, 1 sa, 30 dk
+  veya hiç), arka plan (hareketli renkler veya bulanık kapak) ve gece karartma (22:00–07:00) seçilebilir.
+- **Soluk ekran düzeltme** (Ayarlar): her şeyi soluk ve beyazımsı gösteren ucuz TN ekranlar için daha fazla kontrast ve renk.
+- **Ara:** şarkı, sanatçı, albüm ve çalma listesi; sanatçı ve albüm sayfaları. Yazmadan önce son aramalar ve
+  son çalınanların kapakları görünür (dokununca çalar).
 - **Kitaplık:** çalma listeleriniz, Beğenilen Şarkılar ve Son Çalınanlar.
 - **Sözler:** [LRCLIB](https://lrclib.net)'den (ücretsiz, açık söz veritabanı) zamanlı sözler.
   Bir satıra dokununca şarkı o ana atlar.
@@ -74,6 +82,8 @@ seçin. Ayarlar'da (dock'taki dişli) **Çıkış yap** var; çıkış yapınca 
 - Uygulama yalnızca şu adreslerle konuşur:
   - Spotify: `accounts.spotify.com`, `api.spotify.com` ve kapak resimleri için Spotify'ın görsel sunucuları.
   - LRCLIB: `lrclib.net`. Sözleri bulmak için şarkı ve sanatçı adı gönderilir.
+  - Open-Meteo (sadece hava durumu için şehir seçerseniz): `api.open-meteo.com` (şehrin koordinatları) ve
+    `geocoding-api.open-meteo.com` (aradığınız şehir adı).
 - Analiz, reklam veya başka bir sunucu yok.
 - Giriş sırasında 8890 portunda küçük bir yerel web sunucusu çalışır:
   - Normalde sadece `127.0.0.1`'de, yani yalnızca cihazın kendisinden erişilebilir.

@@ -24,7 +24,7 @@ import java.net.URLEncoder;
 final class SpotifyClient {
 
     static final String API = "https://api.spotify.com/v1";
-    static final String USER_AGENT = "KaraController/1.0 (+https://github.com/karanova/kara-controller)";
+    static final String USER_AGENT = "KaraController/1.1 (+https://github.com/karanova/kara-controller)";
 
     static final class Resp { int code; String body = ""; }
 

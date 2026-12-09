@@ -163,7 +163,8 @@ public class ControllerActivity extends Activity {
             updateLyricsHighlight();
             if (display.getVisibility() == View.VISIBLE) displayBar.invalidate();
             updateSleep();
-            dockClock.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+            updateIdle();
+            setT(dockClock, new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
             main.postDelayed(this, 300);
         }
     };
@@ -181,14 +182,15 @@ public class ControllerActivity extends Activity {
         bgArt = new ImageView(this);
         bgArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         root.addView(bgArt, new FrameLayout.LayoutParams(-1, -1));
-        View shade = new View(this);
+        View shade = bgShade = new View(this);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x8C000000, 0xB3000000, 0xE6000000}));
+                new int[]{0x1A000000, 0x33000000, 0x80000000}));   // light: backdrop() already tones the cover
         root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
 
         buildLogin();
         buildApp();
         setContentView(root);
+        applyTnFix();
         handleCallbackExtra(getIntent());
     }
 
@@ -197,6 +199,8 @@ public class ControllerActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
+        lastTouch = System.currentTimeMillis();
+        if (idleOn) idleShownAt = lastTouch;   // woken up again: the keep-awake time starts over
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -251,6 +255,7 @@ public class ControllerActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (openSheet != null && openSheet.getParent() != null) { root.removeView(openSheet); openSheet = null; return; }
+        if (idleOn) { hideIdle(); return; }
         if (display != null && display.getVisibility() == View.VISIBLE) { showDisplay(false); return; }
         if (loggedIn() && page == PAGE_LIBRARY && libraryBack.getVisibility() == View.VISIBLE) { loadPlaylists(); return; }
         if (loggedIn() && page != PAGE_NOW) { showPage(PAGE_NOW); return; }
@@ -266,6 +271,7 @@ public class ControllerActivity extends Activity {
         boolean in = loggedIn();
         loginView.setVisibility(in ? View.GONE : View.VISIBLE);
         appView.setVisibility(in ? View.VISIBLE : View.GONE);
+        if (!in && idle != null) { idleOn = false; idle.animate().cancel(); idle.setVisibility(View.GONE); }
         if (in) showPage(page);
         else if (prefs.getString("refresh", null) != null) {
             loginStatus.setTextColor(0xFFAEAEB2);
@@ -295,7 +301,7 @@ public class ControllerActivity extends Activity {
             dockBar.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
         }
         int[] glyphs = {Glyphs.PLAY, Glyphs.LIBRARY, Glyphs.LYRICS, Glyphs.LIST, Glyphs.SPEAKER, Glyphs.SEARCH};
-        String[] labels = {L.t("Çalıyor", "Now Playing"), L.t("Kitaplık", "Library"), L.t("Sözler", "Lyrics"), L.t("Sıradaki", "Up Next"), L.t("Cihazlar", "Devices"), L.t("Ara", "Search")};
+        String[] labels = {L.t("Çalıyor", "Playing"), L.t("Kitaplık", "Library"), L.t("Sözler", "Lyrics"), L.t("Sıradaki", "Up Next"), L.t("Cihazlar", "Devices"), L.t("Ara", "Search")};
         for (final int p : DOCK_ORDER) {
             dock[p] = new DockButton(this, glyphs[p], labels[p]);
             dock[p].setOnClickListener(new View.OnClickListener() {
@@ -364,14 +370,26 @@ public class ControllerActivity extends Activity {
         appView = app;
         root.addView(app, new FrameLayout.LayoutParams(-1, -1));
         buildDisplay();
+        buildIdle();
     }
 
     private void showPage(int p) {
+        boolean changed = p != page && pageViews[p].getVisibility() != View.VISIBLE;
         page = p;
         for (int i = 0; i < pageViews.length; i++) {
             pageViews[i].setVisibility(i == p ? View.VISIBLE : View.GONE);
             dock[i].setSelected(i == p);
         }
+        if (changed) {
+            // Short fade + rise; drawn from a GPU layer during the animation so lists stay cheap.
+            View v = pageViews[p];
+            v.animate().cancel();
+            v.setAlpha(0f);
+            v.setTranslationY(dp(14));
+            v.animate().alpha(1f).translationY(0).setDuration(200)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start();
+        }
+        if (p == PAGE_SEARCH && (searchBox.getText().length() == 0)) showSearchHome(false);
         mini.setVisibility(p == PAGE_NOW ? View.GONE : View.VISIBLE);
         if (p == PAGE_LIBRARY && !keepLibrary) loadPlaylists();
         keepLibrary = false;
@@ -1176,7 +1194,7 @@ public class ControllerActivity extends Activity {
         box.setBackground(glass(14));
         box.setPadding(dp(12), 0, dp(8), 0);
         Glyphs.GlyphView mg = new Glyphs.GlyphView(this, Glyphs.SEARCH);
-        mg.scale = 0.5f;
+        mg.scale = 0.72f;
         mg.setColor(0x99FFFFFF);
         box.addView(mg, new LinearLayout.LayoutParams(dp(26), dp(26)));
         searchBox = new android.widget.EditText(this);
@@ -1201,6 +1219,7 @@ public class ControllerActivity extends Activity {
             @Override public void afterTextChanged(final android.text.Editable s) {
                 main.removeCallbacks(searchDebounce);
                 if (s.toString().trim().length() >= 2) main.postDelayed(searchDebounce, 600);
+                else if (s.toString().trim().isEmpty()) showSearchHome(true);
             }
         });
         box.addView(searchBox, new LinearLayout.LayoutParams(0, dp(48), 1f));
@@ -1306,9 +1325,160 @@ public class ControllerActivity extends Activity {
                         }
                     }
                     if (shown == 0) searchList.addView(note(L.t("Sonuç bulunamadı", "No results")));
+                    else rememberQuery(query);
                 } catch (Exception e) { searchList.addView(note(L.t("Sonuçlar okunamadı", "Couldn't read the results"))); }
             }
         });
+    }
+
+    // ---- Search home (empty box): recent searches + recently played covers
+
+    private static final int MAX_RECENT_SEARCHES = 8;
+    private long searchHomeAt;
+    private long lastRememberAt;
+
+    private List<String> recentSearches() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("recentSearches", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    /** Keeps the query at the front. While typing ("rad" → "radiohead") the newer one replaces the older;
+     *  while deleting ("radiohead" → "ra") nothing is saved. */
+    private void rememberQuery(String q) {
+        List<String> list = recentSearches();
+        long now = System.currentTimeMillis();
+        if (!list.isEmpty() && now - lastRememberAt < 20000) {
+            String last = list.get(0).toLowerCase(Locale.ROOT), cur = q.toLowerCase(Locale.ROOT);
+            if (last.startsWith(cur)) return;          // deleting characters: keep the longer one
+            if (cur.startsWith(last)) list.remove(0);  // still typing: the newer one replaces it
+        }
+        lastRememberAt = now;
+        for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).equalsIgnoreCase(q)) list.remove(i);
+        list.add(0, q);
+        JSONArray a = new JSONArray();
+        for (int i = 0; i < Math.min(MAX_RECENT_SEARCHES, list.size()); i++) a.put(list.get(i));
+        prefs.edit().putString("recentSearches", a.toString()).apply();
+    }
+
+    /** What the Search page shows before anything is typed. Recently played is refreshed at most once a minute. */
+    private void showSearchHome(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && searchList.getChildCount() > 0 && now - searchHomeAt < 60000 && searchHomeAt != 0) return;
+        searchHomeAt = now;
+        searchList.removeAllViews();
+
+        List<String> recent = recentSearches();
+        if (!recent.isEmpty()) {
+            LinearLayout head = new LinearLayout(this);
+            head.setGravity(Gravity.BOTTOM);
+            head.addView(section(L.t("Son aramalar", "Recent searches")), new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView clear = text(L.t("Temizle", "Clear"), 14, 0x99FFFFFF, "sans-serif-medium");
+            clear.setPadding(dp(12), dp(8), dp(8), dp(6));
+            clear.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { prefs.edit().remove("recentSearches").apply(); showSearchHome(true); }
+            });
+            head.addView(clear);
+            searchList.addView(head, mw());
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            LinearLayout chips = new LinearLayout(this);
+            chips.setPadding(dp(4), dp(4), dp(4), dp(4));
+            for (final String q : recent) {
+                TextView c = text(q, 15, Color.WHITE, "sans-serif-medium");
+                c.setPadding(dp(16), dp(9), dp(16), dp(9));
+                c.setBackground(glass(18));
+                c.setSingleLine(true);
+                c.setOnTouchListener(PRESS);
+                c.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        searchBox.setText(q);
+                        searchBox.setSelection(q.length());
+                        hideKeyboard();
+                        main.removeCallbacks(searchDebounce);
+                        doSearch(q);
+                    }
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.rightMargin = dp(8);
+                chips.addView(c, lp);
+            }
+            hs.addView(chips);
+            searchList.addView(hs, mw());
+        }
+
+        searchList.addView(section(L.t("Son çalınanlar", "Recently played")));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        final LinearLayout tiles = new LinearLayout(this);
+        tiles.setPadding(dp(4), dp(4), dp(4), 0);
+        tiles.addView(note(L.t("Yükleniyor…", "Loading…")));
+        hs.addView(tiles);
+        searchList.addView(hs, mw());
+        TextView hint = text(L.t("İpucu: Kitaplık'ta çalma listeleriniz ve Beğenilen Şarkılar var.",
+                "Tip: your playlists and Liked Songs are under Library."), 13, 0x80FFFFFF, "sans-serif");
+        hint.setPadding(dp(8), dp(16), dp(8), 0);
+        searchList.addView(hint);
+
+        apiGet("/me/player/recently-played?limit=30", new Callback() {
+            @Override public void done(Resp r) {
+                if (searchBox.getText().toString().trim().length() > 0) return;   // the user started a search
+                tiles.removeAllViews();
+                if (r.code != 200) { tiles.addView(note(L.t("Alınamadı (", "Couldn't load (") + r.code + ")")); searchHomeAt = 0; return; }
+                try {
+                    JSONArray items = new JSONObject(r.body).optJSONArray("items");
+                    java.util.HashSet<String> seen = new java.util.HashSet<>();
+                    for (int i = 0; items != null && i < items.length() && seen.size() < 10; i++) {
+                        final JSONObject t = items.getJSONObject(i).optJSONObject("track");
+                        if (t == null || !seen.add(t.optString("uri"))) continue;
+                        tiles.addView(coverTile(t));
+                    }
+                    if (seen.isEmpty()) tiles.addView(note(L.t("Henüz bir şey yok", "Nothing here yet")));
+                } catch (Exception e) { tiles.addView(note(L.t("Liste okunamadı", "Couldn't read the list"))); }
+            }
+        });
+    }
+
+    /** Square cover with title and artist below; a tap plays the song inside its album. */
+    private View coverTile(final JSONObject t) {
+        final int size = dp(112);
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(4), dp(4), dp(4), dp(4));
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setBackground(round(0xFF2C2C2E, 10));
+        iv.setClipToOutline(true);
+        if (tnFix()) iv.setColorFilter(vivid(1.3f, 1.12f));
+        JSONObject al = t.optJSONObject("album");
+        loadInto(iv, pickImage(al != null ? al.optJSONArray("images") : null));
+        tile.addView(iv, new LinearLayout.LayoutParams(size, size));
+        TextView title = text(t.optString("name"), 14, Color.WHITE, "sans-serif-medium");
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(0, dp(6), 0, 0);
+        tile.addView(title, new LinearLayout.LayoutParams(size, -2));
+        TextView who = text(artists(t), 12, 0xA6FFFFFF, "sans-serif");
+        who.setSingleLine(true);
+        who.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(who, new LinearLayout.LayoutParams(size, -2));
+        tile.setOnTouchListener(PRESS);
+        tile.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                JSONObject a = t.optJSONObject("album");
+                if (a != null) startPlayback(a.optString("uri"), null, t.optString("uri"), false);
+                else startPlayback(null, new JSONArray().put(t.optString("uri")), null, false);
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(8);
+        tile.setLayoutParams(lp);
+        return tile;
     }
 
     private static JSONArray items(JSONObject j, String key) {
@@ -1491,7 +1661,7 @@ public class ControllerActivity extends Activity {
         if (at == 0) { sleepText.setVisibility(View.GONE); return; }
         long left = Math.max(1, (at - System.currentTimeMillis() + 59999) / 60000);
         sleepText.setVisibility(View.VISIBLE);
-        sleepText.setText(left + L.t(" dk", " min"));
+        setT(sleepText, left + L.t(" dk", " min"));
     }
 
     // ---------------------------------------------------------------- Like (heart)
@@ -1523,6 +1693,598 @@ public class ControllerActivity extends Activity {
 
     private static String encQuiet(String s) {
         try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    // ---------------------------------------------------------------- Idle screen (clock + weather)
+
+    private static final long WEATHER_EVERY = 30 * 60000;
+
+    // Idle-screen options (Settings → Idle screen). Each is an index into its list, cycled by tapping the row.
+    /** No music loaded, no touch for this long → idle screen. */
+    private static final long[] OPT_EMPTY = {15000, 30000, 60000, 120000, 300000};
+    /** A paused song, no touch for this long → idle screen (0 = never). */
+    private static final long[] OPT_PAUSED = {60000, 180000, 300000, 600000, 0};
+    /** Keep the screen on while charging: minutes, -1 = always, 0 = no (the system timeout turns it off). */
+    private static final int[] OPT_AWAKE = {-1, 120, 60, 30, 0};
+
+    private int opt(String key, int def, int n) {
+        int i = prefs.getInt(key, def);
+        return i >= 0 && i < n ? i : def;
+    }
+    private boolean idleEnabled() { return opt("idleEnabled", 0, 2) == 0; }
+    private boolean idleNightDim() { return opt("idleNight", 0, 2) == 0; }
+    private boolean idleCoverBg() { return opt("idleBg", 0, 2) == 1; }
+
+    private FrameLayout idle;
+    private AuroraView idleAurora;
+    private LinearLayout idleContent;
+    private TextView idleClock, idleDate, idleNowTitle;
+    private LinearLayout idleWx;
+    private final List<WxChip> wxChips = new ArrayList<>();
+    private static final int MAX_PLACES = 2;
+    private View idleNow;
+    private ImageView idleNowArt;
+    private ImageView idleCover;
+    private View idleDim;
+    private Bitmap backdropBitmap;
+    private boolean idleOn, idlePreview, weatherLoading;
+    private long notPlayingSince, lastTouch, weatherAt, idleShownAt;
+    private int idleMinute = -1, idlePaletteKey = -1;
+    private int[] coverPalette;
+    private SimpleDateFormat idleTimeFmt, idleDateFmt;
+
+    private void buildIdle() {
+        idle = new FrameLayout(this);
+        idle.setBackgroundColor(Color.BLACK);
+        idleAurora = new AuroraView(this);
+        idleAurora.setFrameDelay(40);    // 25 fps: smooth; each frame is a 48×32 software paint + one GPU stretch
+        idleAurora.setSpeed(0.35f);      // slow, calm drift
+        idle.addView(idleAurora, new FrameLayout.LayoutParams(-1, -1));
+        // "Blurred cover" background: the last song's backdrop, slightly enlarged so it can drift.
+        idleCover = new ImageView(this);
+        idleCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        idleCover.setScaleX(1.12f);
+        idleCover.setScaleY(1.12f);
+        idleCover.setVisibility(View.GONE);
+        idle.addView(idleCover, new FrameLayout.LayoutParams(-1, -1));
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x1A000000, 0x33000000, 0x8C000000}));
+        idle.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+
+        idleContent = new LinearLayout(this);
+        idleContent.setOrientation(LinearLayout.VERTICAL);
+        idleContent.setGravity(Gravity.CENTER_HORIZONTAL);
+        idleClock = text("", land ? 104 : 92, Color.WHITE, "sans-serif-thin");
+        idleClock.setIncludeFontPadding(false);
+        idleClock.setShadowLayer(dp(12), 0, dp(2), 0x59000000);
+        idleContent.addView(idleClock, new LinearLayout.LayoutParams(-2, -2));
+        idleDate = text("", 22, 0xF2FFFFFF, "sans-serif-light");
+        idleDate.setShadowLayer(dp(8), 0, dp(1), 0x59000000);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-2, -2);
+        dl.topMargin = dp(2);
+        idleContent.addView(idleDate, dl);
+
+        // Weather: one chip per place (up to MAX_PLACES), side by side in landscape.
+        idleWx = new LinearLayout(this);
+        idleWx.setOrientation(land ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        idleWx.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-2, -2);
+        wl.topMargin = dp(20);
+        idleContent.addView(idleWx, wl);
+        rebuildWxChips();
+        idle.addView(idleContent, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        // Paused track, top-right: tap play to resume (the idle screen then fades away by itself).
+        LinearLayout now = new LinearLayout(this);
+        now.setGravity(Gravity.CENTER_VERTICAL);
+        now.setPadding(dp(6), dp(6), dp(4), dp(6));
+        now.setBackground(glass(20));
+        idleNowArt = new ImageView(this);
+        idleNowArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        idleNowArt.setBackground(round(0xFF2C2C2E, 8));
+        idleNowArt.setClipToOutline(true);
+        now.addView(idleNowArt, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        idleNowTitle = text("", 14, Color.WHITE, "sans-serif-medium");
+        idleNowTitle.setSingleLine(true);
+        idleNowTitle.setEllipsize(TextUtils.TruncateAt.END);
+        idleNowTitle.setMaxWidth(dp(220));
+        idleNowTitle.setPadding(dp(10), 0, dp(4), 0);
+        now.addView(idleNowTitle, new LinearLayout.LayoutParams(-2, -2));
+        now.addView(iconBtn(Glyphs.PLAY, 0.46f, new View.OnClickListener() {
+            @Override public void onClick(View v) { if (!playing) togglePlay(); }
+        }), new LinearLayout.LayoutParams(dp(40), dp(40)));
+        idleNow = now;
+        FrameLayout.LayoutParams nl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        nl.topMargin = nl.rightMargin = dp(18);
+        idle.addView(now, nl);
+
+        // Night dimming layer, on top of everything.
+        idleDim = new View(this);
+        idleDim.setBackgroundColor(Color.BLACK);
+        idleDim.setAlpha(0f);
+        idle.addView(idleDim, new FrameLayout.LayoutParams(-1, -1));
+
+        idle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideIdle(); }
+        });
+        idle.setVisibility(View.GONE);
+        root.addView(idle, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** Called from {@link #tick}: shows the idle screen after a quiet spell, hides it when music starts. */
+    private void updateIdle() {
+        long now = System.currentTimeMillis();
+        if (playing) notPlayingSince = 0;
+        else if (notPlayingSince == 0) notPlayingSince = now;
+        if (idleOn) {
+            if (playing && !idlePreview) hideIdle();
+            else refreshIdle(now);
+            return;
+        }
+        if (!idleEnabled()) return;
+        long wait = trackId == null ? OPT_EMPTY[opt("idleEmpty", 1, OPT_EMPTY.length)]
+                : OPT_PAUSED[opt("idlePaused", 1, OPT_PAUSED.length)];
+        if (wait == 0) return;
+        boolean sheet = openSheet != null && openSheet.getParent() != null;
+        if (notPlayingSince != 0 && now - notPlayingSince >= wait && now - lastTouch >= wait && !sheet) showIdle();
+    }
+
+    private void showIdle() {
+        idleOn = true;
+        idleShownAt = System.currentTimeMillis();
+        idleMinute = idlePaletteKey = -1;
+        refreshIdle(System.currentTimeMillis());
+        idle.animate().cancel();
+        idle.setVisibility(View.VISIBLE);
+        idle.setAlpha(0f);
+        idle.animate().alpha(1f).setDuration(900).start();
+        idleContent.setScaleX(0.96f);
+        idleContent.setScaleY(0.96f);
+        idleContent.animate().scaleX(1f).scaleY(1f).setDuration(1200).start();
+        applyKeepScreen();
+    }
+
+    private void hideIdle() {
+        if (!idleOn) return;
+        idleOn = false;
+        idlePreview = false;
+        applyNight();
+        idle.animate().cancel();
+        idle.animate().alpha(0f).setDuration(600).withEndAction(new Runnable() {
+            @Override public void run() { if (!idleOn) idle.setVisibility(View.GONE); }
+        }).start();
+        applyKeepScreen();
+    }
+
+    private void refreshIdle(long now) {
+        Date d = new Date(now);
+        if (idleTimeFmt == null) {
+            idleTimeFmt = new SimpleDateFormat(android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", Locale.getDefault());
+            idleDateFmt = new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault());
+        }
+        setT(idleClock, idleTimeFmt.format(d));
+        int minute = (int) (now / 60000);
+        if (minute != idleMinute) {
+            idleMinute = minute;
+            idleDate.setText(idleDateFmt.format(d));
+            for (WxChip c : wxChips) c.tick(now);
+            // Drift a little every minute so nothing sits on the same pixels for hours.
+            java.util.Random r = new java.util.Random(minute);
+            idleContent.animate().translationX((r.nextFloat() - 0.5f) * dp(36))
+                    .translationY((r.nextFloat() - 0.5f) * dp(24)).setDuration(4000).start();
+            int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            applyIdleBg();
+            if (idleCover.getVisibility() == View.VISIBLE)
+                idleCover.animate().translationX((r.nextFloat() - 0.5f) * dp(40))
+                        .translationY((r.nextFloat() - 0.5f) * dp(24)).setDuration(20000).start();
+            applyNight();
+            applyKeepScreen();
+            // Paused track → its cover colors; otherwise colors for the time of day.
+            int key = trackId != null && coverPalette != null ? 100 + (artUrl == null ? 0 : artUrl.hashCode() & 0xFF) : hour;
+            if (key != idlePaletteKey) {
+                idlePaletteKey = key;
+                idleAurora.setColors(key >= 100 ? coverPalette : timePalette(hour));
+            }
+        }
+        if (trackId != null) {
+            idleNow.setVisibility(View.VISIBLE);
+            setT(idleNowTitle, artistName.isEmpty() ? trackName : trackName + "  ·  " + artistName);
+            if (idleNowArt.getTag() != artBitmap) { idleNowArt.setTag(artBitmap); idleNowArt.setImageBitmap(artBitmap); }
+        } else idleNow.setVisibility(View.GONE);
+        if (now - weatherAt > WEATHER_EVERY) loadWeather();
+    }
+
+    /** Background: the last song's blurred cover if chosen (and there is one), else the moving colors. */
+    private void applyIdleBg() {
+        boolean cover = idleCoverBg() && backdropBitmap != null;
+        if (cover && idleCover.getTag() != backdropBitmap) {
+            BitmapDrawable d = new BitmapDrawable(getResources(), backdropBitmap);
+            d.setFilterBitmap(true);
+            idleCover.setImageDrawable(d);
+            idleCover.setTag(backdropBitmap);
+        }
+        idleCover.setVisibility(cover ? View.VISIBLE : View.GONE);
+        idleAurora.setVisibility(cover ? View.GONE : View.VISIBLE);   // the aurora only animates while shown
+    }
+
+    /** Night dimming (22:00–07:00): a dark layer plus the lowest backlight, only while the idle screen is up. */
+    private void applyNight() {
+        int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        boolean night = idleOn && idleNightDim() && (h >= 22 || h < 7);
+        idleDim.animate().alpha(night ? 0.45f : 0f).setDuration(1500).start();
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        float want = night ? 0.02f : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        if (lp.screenBrightness != want) {
+            lp.screenBrightness = want;
+            getWindow().setAttributes(lp);
+        }
+    }
+
+    /** Idle sheet's "Show now": idle screen right away, staying up even while music plays until tapped. */
+    private void previewIdle() {
+        idlePreview = true;
+        if (idleOn) refreshIdle(System.currentTimeMillis()); else showIdle();
+    }
+
+    private static int[] timePalette(int hour) {
+        if (hour >= 6 && hour < 11) return new int[]{0xFF2E86AB, 0xFFF6AE2D, 0xFF86BBD8, 0xFF33658A, 0xFFF26419};
+        if (hour >= 11 && hour < 17) return new int[]{0xFF1E88E5, 0xFF26C6DA, 0xFF5C6BC0, 0xFF00897B, 0xFF42A5F5};
+        if (hour >= 17 && hour < 21) return new int[]{0xFFE76F51, 0xFF9D4EDD, 0xFFF4A261, 0xFF6A4C93, 0xFFD1495B};
+        return new int[]{0xFF283593, 0xFF4527A0, 0xFF1565C0, 0xFF00695C, 0xFF6A1B9A};
+    }
+
+    /** Saved weather places (up to {@link #MAX_PLACES}), as JSON in prefs. */
+    private List<Weather.Place> places() {
+        List<Weather.Place> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("wxPlaces", "[]"));
+            for (int i = 0; i < a.length() && out.size() < MAX_PLACES; i++) {
+                JSONObject o = a.getJSONObject(i);
+                Weather.Place p = new Weather.Place();
+                p.name = o.optString("name");
+                p.detail = o.optString("detail");
+                p.lat = o.getDouble("lat");
+                p.lon = o.getDouble("lon");
+                out.add(p);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void savePlaces(List<Weather.Place> ps) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Weather.Place p : ps)
+                a.put(new JSONObject().put("name", p.name).put("detail", p.detail).put("lat", p.lat).put("lon", p.lon));
+        } catch (Exception ignored) { }
+        prefs.edit().putString("wxPlaces", a.toString()).apply();
+        rebuildWxChips();
+        weatherAt = 0;
+        loadWeather();
+    }
+
+    private void rebuildWxChips() {
+        idleWx.removeAllViews();
+        wxChips.clear();
+        List<Weather.Place> ps = places();
+        int n = Math.max(1, ps.size());
+        for (int i = 0; i < n; i++) {
+            WxChip c = new WxChip(this, i < ps.size() ? ps.get(i).name : null);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            if (i > 0) { if (land) lp.leftMargin = dp(12); else lp.topMargin = dp(10); }
+            idleWx.addView(c, lp);
+            wxChips.add(c);
+        }
+    }
+
+    private void loadWeather() {
+        if (weatherLoading) return;
+        weatherAt = System.currentTimeMillis();
+        final List<Weather.Place> ps = places();
+        if (ps.isEmpty()) return;   // the single chip already says "tap to choose a place"
+        weatherLoading = true;
+        images.execute(new Runnable() {
+            @Override public void run() {
+                final Weather.Now[] got = new Weather.Now[ps.size()];
+                boolean any = false;
+                for (int i = 0; i < got.length; i++) {
+                    try { got[i] = Weather.fetch(ps.get(i).lat, ps.get(i).lon); any = true; }
+                    catch (Exception e) { android.util.Log.w("Kara", "weather", e); }
+                }
+                final boolean ok = any;
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        weatherLoading = false;
+                        if (!ok) weatherAt = System.currentTimeMillis() - WEATHER_EVERY + 120000;   // retry in 2 min
+                        for (int i = 0; i < got.length && i < wxChips.size(); i++) wxChips.get(i).show(got[i]);
+                    }
+                });
+            }
+        });
+    }
+
+    /** Weather chip on the idle screen: icon, temperature, condition, place (+ its local time if it differs). */
+    private final class WxChip extends LinearLayout {
+        final Glyphs.GlyphView icon;
+        final TextView temp, cond, place;
+        final String name;
+        Weather.Now now;
+
+        WxChip(Context c, String name) {
+            super(c);
+            this.name = name;
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(dp(14), dp(8), dp(18), dp(8));
+            setBackground(round(0x1FFFFFFF, 22));
+            icon = new Glyphs.GlyphView(c, Glyphs.LOCATION);
+            icon.scale = 0.78f;
+            addView(icon, new LayoutParams(dp(38), dp(38)));
+            temp = text("", 28, Color.WHITE, "sans-serif-light");
+            LayoutParams tl = new LayoutParams(-2, -2);
+            tl.leftMargin = dp(8);
+            addView(temp, tl);
+            LinearLayout col = new LinearLayout(c);
+            col.setOrientation(VERTICAL);
+            cond = text(name == null ? L.t("Hava durumu", "Weather") : "…", 15, Color.WHITE, "sans-serif-medium");
+            place = text(name == null ? L.t("Konum seçmek için dokunun", "Tap to choose a place") : name, 13, 0xB3FFFFFF, "sans-serif");
+            col.addView(cond);
+            col.addView(place);
+            LayoutParams cl = new LayoutParams(-2, -2);
+            cl.leftMargin = dp(12);
+            addView(col, cl);
+            setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { showPlaceSheet(); }
+            });
+        }
+
+        void show(Weather.Now w) {
+            if (w == null) {
+                if (now == null) cond.setText(L.t("Hava durumu alınamadı", "Weather unavailable"));
+                return;
+            }
+            now = w;
+            icon.type = Weather.glyph(w.code, w.day);
+            icon.invalidate();
+            temp.setText(Math.round(w.temp) + "°");
+            cond.setText(Weather.describe(w.code));
+            tick(System.currentTimeMillis());
+        }
+
+        /** Place line; adds the place's own clock when it's in another time zone (e.g. Cardiff). */
+        void tick(long t) {
+            if (now == null) return;
+            String s = name;
+            if (now.utcOffset != java.util.TimeZone.getDefault().getOffset(t) / 1000) {
+                SimpleDateFormat f = new SimpleDateFormat(android.text.format.DateFormat.is24HourFormat(getContext()) ? "HH:mm" : "h:mm a", Locale.getDefault());
+                f.setTimeZone(java.util.TimeZone.getTimeZone("GMT"));
+                s += "  ·  " + f.format(new Date(t + now.utcOffset * 1000L));
+            }
+            place.setText(s + "   ↑" + Math.round(now.hi) + "°  ↓" + Math.round(now.lo) + "°");
+        }
+    }
+
+    /** Idle screen settings: each row shows its value; tapping it steps to the next choice. */
+    private void showIdleSheet() {
+        final FrameLayout dim = new FrameLayout(this);
+        if (openSheet != null) root.removeView(openSheet);
+        openSheet = dim;
+        dim.setBackgroundColor(0x99000000);
+        dim.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { root.removeView(dim); }
+        });
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(16), dp(14), dp(12));
+        GradientDrawable cb = new GradientDrawable();
+        cb.setColor(0xF21C1C1E);
+        cb.setCornerRadius(dp(22));
+        card.setBackground(cb);
+        card.setClickable(true);
+        TextView h = text(L.t("Boşta ekranı", "Idle screen"), 18, Color.WHITE, "sans-serif-medium");
+        h.setPadding(dp(8), 0, 0, dp(4));
+        card.addView(h);
+        TextView sub = text(L.t("Müzik çalmazken saat, tarih ve hava durumu. Değiştirmek için satıra dokunun.",
+                "Clock, date and weather while no music plays. Tap a row to change it."), 13, 0x99FFFFFF, "sans-serif");
+        sub.setPadding(dp(8), 0, 0, dp(8));
+        card.addView(sub);
+
+        optionRow(card, L.t("Boşta ekranı", "Idle screen"), "idleEnabled", 0,
+                new String[]{L.t("Açık", "On"), L.t("Kapalı", "Off")});
+        optionRow(card, L.t("Müzik yokken açılır", "Opens with no music after"), "idleEmpty", 1,
+                new String[]{L.t("15 sn", "15 s"), L.t("30 sn", "30 s"), L.t("1 dk", "1 min"), L.t("2 dk", "2 min"), L.t("5 dk", "5 min")});
+        optionRow(card, L.t("Duraklatınca açılır", "Opens when paused after"), "idlePaused", 1,
+                new String[]{L.t("1 dk", "1 min"), L.t("3 dk", "3 min"), L.t("5 dk", "5 min"), L.t("10 dk", "10 min"), L.t("Hiç", "Never")});
+        optionRow(card, L.t("Şarjdayken ekran açık", "Screen on while charging"), "idleAwake", 0,
+                new String[]{L.t("Sürekli", "Always"), L.t("2 saat", "2 hours"), L.t("1 saat", "1 hour"), L.t("30 dk", "30 min"),
+                        L.t("Hayır", "No")});
+        optionRow(card, L.t("Arka plan", "Background"), "idleBg", 0,
+                new String[]{L.t("Hareketli renkler", "Moving colors"), L.t("Bulanık kapak", "Blurred cover")});
+        optionRow(card, L.t("Gece karartma (22–07)", "Dim at night (22–07)"), "idleNight", 0,
+                new String[]{L.t("Açık", "On"), L.t("Kapalı", "Off")});
+
+        TextView show = text(L.t("Şimdi göster", "Show now"), 16, accent, "sans-serif-medium");
+        show.setPadding(dp(10), dp(12), dp(10), dp(8));
+        show.setBackground(pressBg());
+        show.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { root.removeView(dim); openSheet = null; previewIdle(); }
+        });
+        card.addView(show, mw());
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(card);
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(Math.min(dm.widthPixels - dp(40), dp(420)), -2, Gravity.CENTER);
+        cl.topMargin = cl.bottomMargin = dp(12);
+        dim.addView(sv, cl);
+        root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** "Label ........ value" row; a tap stores the next choice and applies it at once. */
+    private void optionRow(LinearLayout card, String label, final String key, final int def, final String[] values) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(11), dp(10), dp(11));
+        row.setBackground(pressBg());
+        row.addView(text(label, 16, Color.WHITE, "sans-serif"), new LinearLayout.LayoutParams(0, -2, 1f));
+        final TextView v = text(values[opt(key, def, values.length)], 15, accent, "sans-serif-medium");
+        row.addView(v, new LinearLayout.LayoutParams(-2, -2));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) {
+                int next = (opt(key, def, values.length) + 1) % values.length;
+                prefs.edit().putInt(key, next).apply();
+                if (key.equals("tnFix")) applyTnFix();
+                v.setText(values[next]);
+                if (!idleEnabled()) hideIdle();
+                applyKeepScreen();
+            }
+        });
+        card.addView(row, mw());
+    }
+
+    /** Weather places: list with remove, plus a city search (Open-Meteo geocoding) to add one. */
+    private void showPlaceSheet() {
+        final FrameLayout dim = new FrameLayout(this);
+        if (openSheet != null) root.removeView(openSheet);
+        openSheet = dim;
+        dim.setBackgroundColor(0x99000000);
+        dim.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideKeyboardOf(v); root.removeView(dim); }
+        });
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(16), dp(14), dp(12));
+        GradientDrawable cb = new GradientDrawable();
+        cb.setColor(0xF21C1C1E);
+        cb.setCornerRadius(dp(22));
+        card.setBackground(cb);
+        card.setClickable(true);
+        TextView h = text(L.t("Hava durumu konumları", "Weather locations"), 18, Color.WHITE, "sans-serif-medium");
+        h.setPadding(dp(8), 0, 0, dp(4));
+        card.addView(h);
+        final List<Weather.Place> ps = places();
+        TextView sub = text(L.t("Boşta ekranında en fazla " + MAX_PLACES + " şehrin hava durumu gösterilir.",
+                "The idle screen shows the weather for up to " + MAX_PLACES + " cities."), 13, 0x99FFFFFF, "sans-serif");
+        sub.setPadding(dp(8), 0, 0, dp(8));
+        card.addView(sub);
+
+        for (int i = 0; i < ps.size(); i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(6), dp(4), dp(6));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(text(ps.get(i).name, 16, Color.WHITE, "sans-serif"));
+            if (ps.get(i).detail != null && !ps.get(i).detail.isEmpty()) col.addView(text(ps.get(i).detail, 12, 0x99FFFFFF, "sans-serif"));
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView rm = text(L.t("Kaldır", "Remove"), 14, 0xFFFF453A, "sans-serif-medium");
+            rm.setPadding(dp(12), dp(8), dp(12), dp(8));
+            rm.setBackground(pressBg());
+            rm.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    ps.remove(idx);
+                    root.removeView(dim);
+                    openSheet = null;
+                    savePlaces(ps);
+                    showPlaceSheet();
+                }
+            });
+            row.addView(rm);
+            card.addView(row, mw());
+        }
+
+        if (ps.size() < MAX_PLACES) {
+            LinearLayout box = new LinearLayout(this);
+            box.setGravity(Gravity.CENTER_VERTICAL);
+            box.setBackground(round(0x1FFFFFFF, 12));
+            box.setPadding(dp(12), 0, dp(4), 0);
+            final android.widget.EditText q = new android.widget.EditText(this);
+            q.setHint(ps.isEmpty() ? L.t("Şehir ekle, ör. Bursa", "Add a city, e.g. London") : L.t("İkinci şehir, ör. Cardiff", "Second city, e.g. Cardiff"));
+            q.setHintTextColor(0x80FFFFFF);
+            q.setTextColor(Color.WHITE);
+            q.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            q.setBackground(null);
+            q.setSingleLine(true);
+            q.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            box.addView(q, new LinearLayout.LayoutParams(0, dp(44), 1f));
+            final TextView go = pillButton(L.t("Ara", "Search"), Color.BLACK, Color.WHITE);
+            go.setPadding(dp(16), dp(6), dp(16), dp(6));
+            box.addView(go, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, dp(48));
+            bl.topMargin = dp(6);
+            card.addView(box, bl);
+
+            final LinearLayout results = new LinearLayout(this);
+            results.setOrientation(LinearLayout.VERTICAL);
+            results.setPadding(0, dp(6), 0, 0);
+            ScrollView sv = new ScrollView(this);
+            sv.addView(results);
+            card.addView(sv, new LinearLayout.LayoutParams(-1, -2));
+
+            final Runnable search = new Runnable() {
+                @Override public void run() {
+                    final String s = q.getText().toString().trim();
+                    if (s.length() < 2) return;
+                    hideKeyboardOf(q);
+                    results.removeAllViews();
+                    results.addView(note(L.t("Aranıyor…", "Searching…")));
+                    images.execute(new Runnable() {
+                        @Override public void run() {
+                            List<Weather.Place> found = null;
+                            try { found = Weather.search(s); } catch (Exception e) { android.util.Log.w("Kara", "place search", e); }
+                            final List<Weather.Place> f = found;
+                            main.post(new Runnable() {
+                                @Override public void run() {
+                                    results.removeAllViews();
+                                    if (f == null) { results.addView(note(L.t("Bağlantı hatası", "Connection error"))); return; }
+                                    if (f.isEmpty()) { results.addView(note(L.t("Sonuç yok", "No results"))); return; }
+                                    for (final Weather.Place p : f) {
+                                        LinearLayout row = new LinearLayout(ControllerActivity.this);
+                                        row.setOrientation(LinearLayout.VERTICAL);
+                                        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+                                        row.setBackground(pressBg());
+                                        row.addView(text(p.name, 16, Color.WHITE, "sans-serif"));
+                                        if (!p.detail.isEmpty()) row.addView(text(p.detail, 12, 0x99FFFFFF, "sans-serif"));
+                                        row.setOnClickListener(new View.OnClickListener() {
+                                            @Override public void onClick(View v) {
+                                                ps.add(p);
+                                                root.removeView(dim);
+                                                openSheet = null;
+                                                savePlaces(ps);
+                                            }
+                                        });
+                                        results.addView(row, mw());
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+            };
+            go.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { search.run(); } });
+            q.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override public boolean onEditorAction(TextView v, int id, android.view.KeyEvent e) { search.run(); return true; }
+            });
+        }
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        FrameLayout.LayoutParams cl = new FrameLayout.LayoutParams(Math.min(dm.widthPixels - dp(40), dp(380)), -2,
+                Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        cl.topMargin = dp(24);
+        dim.addView(card, cl);
+        root.addView(dim, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        lastTouch = System.currentTimeMillis();
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        lastTouch = System.currentTimeMillis();
+        return super.dispatchKeyEvent(e);
     }
 
     // ---------------------------------------------------------------- Full-screen display
@@ -1600,14 +2362,16 @@ public class ControllerActivity extends Activity {
         if (display == null || display.getVisibility() != View.VISIBLE) return;
         displayTitle.setText(trackName.isEmpty() ? L.t("Hiçbir şey çalmıyor", "Nothing playing") : trackName);
         displayArtist.setText(artistName);
-        displayArt.setImageDrawable(art.getDrawable());
+        if (artBitmap == null) { displayArt.setImageDrawable(null); displayArt.setTag(null); } else crossfade(displayArt, artBitmap);
         aurora.setPlaying(playing);
         displayBar.invalidate();
     }
 
-    /** Keep the screen on in display mode — only while charging, so it can't drain the battery. */
+    /** Keep the screen on in display mode, and on the idle screen for the chosen time — only while charging. */
     private void applyKeepScreen() {
-        boolean on = display != null && display.getVisibility() == View.VISIBLE && plugged;
+        int awake = OPT_AWAKE[opt("idleAwake", 0, OPT_AWAKE.length)];
+        boolean idleAwake = idleOn && (awake < 0 || (awake > 0 && System.currentTimeMillis() - idleShownAt < awake * 60000L));
+        boolean on = plugged && (idleAwake || (display != null && display.getVisibility() == View.VISIBLE));
         if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -1730,6 +2494,10 @@ public class ControllerActivity extends Activity {
     }
 
     private SpotifyClient client() { return SpotifyClient.get(this); }
+
+    private String appVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+    }
 
     // ================================================================ login (PKCE + local server)
 
@@ -2192,6 +2960,24 @@ public class ControllerActivity extends Activity {
                 catch (Exception ignored) { }
             }
         });
+        StringBuilder wxNames = new StringBuilder();
+        for (Weather.Place p : places()) wxNames.append(wxNames.length() > 0 ? ", " : "").append(p.name);
+        TextView wxRow = text(L.t("Hava durumu", "Weather") + (wxNames.length() > 0 ? ":  " + wxNames : "") + "  ›", 16, Color.WHITE, "sans-serif");
+        wxRow.setPadding(dp(10), dp(12), dp(10), dp(12));
+        wxRow.setBackground(pressBg());
+        wxRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { root.removeView(dim); openSheet = null; showPlaceSheet(); }
+        });
+        card.addView(wxRow, mw());
+        TextView idleRow = text(L.t("Boşta ekranı", "Idle screen") + ":  " + (idleEnabled() ? L.t("Açık", "On") : L.t("Kapalı", "Off")) + "  ›", 16, Color.WHITE, "sans-serif");
+        idleRow.setPadding(dp(10), dp(12), dp(10), dp(12));
+        idleRow.setBackground(pressBg());
+        idleRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { root.removeView(dim); openSheet = null; showIdleSheet(); }
+        });
+        card.addView(idleRow, mw());
+        optionRow(card, L.t("Soluk ekran düzeltme", "Washed-out screen fix"), "tnFix", 0,
+                new String[]{L.t("Kapalı", "Off"), L.t("Açık", "On")});
         String[] labels = {L.t("Çıkış yap", "Sign out"), L.t("Uygulamayı kapat", "Close the app")};
         for (int i = 0; i < labels.length; i++) {
             final int which = i;
@@ -2218,7 +3004,7 @@ public class ControllerActivity extends Activity {
             });
             card.addView(row, mw());
         }
-        TextView about = text("Kara Controller · " + L.t("Sözler: LRCLIB · Spotify ile ilişkili değildir.",
+        TextView about = text("Kara Controller " + appVersion() + " · " + L.t("Sözler: LRCLIB · Spotify ile ilişkili değildir.",
                 "Lyrics: LRCLIB · Not affiliated with Spotify."), 11, 0x66FFFFFF, "sans-serif");
         about.setPadding(dp(10), dp(10), dp(10), 0);
         card.addView(about);
@@ -2380,8 +3166,8 @@ public class ControllerActivity extends Activity {
     private void drawProgress() {
         long pos = currentPos();
         if (!seek.dragging) seek.set(durationMs == 0 ? 0 : pos / (float) durationMs);
-        posText.setText(fmt(seek.dragging ? (long) (seek.value * durationMs) : pos));
-        durText.setText(fmt(durationMs));
+        setT(posText, fmt(seek.dragging ? (long) (seek.value * durationMs) : pos));
+        setT(durText, fmt(durationMs));
     }
 
     private static String fmt(long ms) {
@@ -2465,8 +3251,12 @@ public class ControllerActivity extends Activity {
         if (url == null) {
             artUrl = null;
             art.setImageDrawable(null);
+            art.setTag(null);
+            artBitmap = null;
             miniArt.setImageDrawable(null);
-            bgArt.setImageDrawable(null);
+            bgArt.animate().alpha(0f).setDuration(600).withEndAction(new Runnable() {
+                @Override public void run() { if (artUrl == null) bgArt.setImageDrawable(null); }
+            }).start();
             return;
         }
         if (url.equals(artUrl)) return;
@@ -2475,28 +3265,173 @@ public class ControllerActivity extends Activity {
             @Override public void run() {
                 final Bitmap b = fetchBitmap(url);
                 if (b == null) return;
-                // Cheap "blur": shrink to a few pixels and let the GPU upscale with filtering.
-                Bitmap tiny = Bitmap.createScaledBitmap(b, 12, 12, true);
-                final Bitmap blur = Bitmap.createScaledBitmap(tiny, 48, 48, true);
+                final Bitmap blur = backdrop(b, tnFix());
                 final int vivid = vividColor(b);
                 final int[] pal = AuroraView.palette(b);
                 main.post(new Runnable() {
                     @Override public void run() {
                         if (!url.equals(artUrl)) return;
                         if (aurora != null) aurora.setColors(pal);
-                        art.setImageBitmap(b);
+                        coverPalette = pal;
+                        artBitmap = b;
+                        crossfade(art, b);
                         miniArt.setImageBitmap(b);
-                        BitmapDrawable d = new BitmapDrawable(getResources(), blur);
-                        d.setFilterBitmap(true);
-                        bgArt.setImageDrawable(d);
-                        bgArt.setAlpha(0f);
-                        bgArt.animate().alpha(1f).setDuration(500).start();
+                        backdropBitmap = blur;
+                        showBackdrop(blur);
                         applyAccent(vivid);
                         updateDisplay();
                     }
                 });
             }
         });
+    }
+
+    /**
+     * Full-screen blurred cover (CarPlay style), made once per track on a background thread: the
+     * cover is shrunk to 24 px, scaled up to 96 px and box-blurred three times (≈ Gaussian), then
+     * toned — a little more colourful, and darkened only as much as white text needs. The GPU
+     * stretches the 96 px result over the screen; with no fine detail left that stays smooth.
+     * No RenderScript or live blur, so it costs a few milliseconds even on old phones.
+     */
+    static Bitmap backdrop(Bitmap src, boolean vivid) {
+        final int n = 96;
+        Bitmap big = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(src, 24, 24, true), n, n, true);
+        int[] px = new int[n * n], tmp = new int[n * n];
+        big.getPixels(px, 0, n, 0, 0, n, n);
+        for (int k = 0; k < 3; k++) { boxBlur(px, tmp, n, 1, n); boxBlur(tmp, px, n, n, 1); }
+        double sum = 0;
+        for (int p : px) sum += (0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)) / 255.0;
+        float mean = (float) (sum / px.length);
+        float target = vivid ? 0.30f : 0.42f, sat = vivid ? 1.6f : 1.35f;   // vivid: washed-out (TN) panels
+        float dark = Math.min(0.92f, target / Math.max(0.01f, mean));   // keep the average at most ~42% (30%) bright
+        for (int i = 0; i < px.length; i++) {
+            int p = px[i];
+            float r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+            float l = 0.299f * r + 0.587f * g + 0.114f * b;
+            r = (l + (r - l) * sat) * dark;
+            g = (l + (g - l) * sat) * dark;
+            b = (l + (b - l) * sat) * dark;
+            px[i] = Color.rgb(clamp(r), clamp(g), clamp(b));
+        }
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+    }
+
+    /** One box-blur pass (radius 7) along rows (step 1) or columns (step n), edges clamped. */
+    private static void boxBlur(int[] in, int[] out, int n, int step, int lineStep) {
+        final int r = 7, w = 2 * r + 1;
+        for (int line = 0; line < n; line++) {
+            int base = line * lineStep, ra = 0, ga = 0, ba = 0;
+            for (int i = -r; i <= r; i++) {
+                int p = in[base + Math.max(0, Math.min(n - 1, i)) * step];
+                ra += (p >> 16) & 0xFF; ga += (p >> 8) & 0xFF; ba += p & 0xFF;
+            }
+            for (int i = 0; i < n; i++) {
+                out[base + i * step] = 0xFF000000 | ((ra / w) << 16) | ((ga / w) << 8) | (ba / w);
+                int add = in[base + Math.min(n - 1, i + r + 1) * step], sub = in[base + Math.max(0, i - r) * step];
+                ra += ((add >> 16) & 0xFF) - ((sub >> 16) & 0xFF);
+                ga += ((add >> 8) & 0xFF) - ((sub >> 8) & 0xFF);
+                ba += (add & 0xFF) - (sub & 0xFF);
+            }
+        }
+    }
+
+    private static int clamp(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int) v; }
+
+    // ---------------------------------------------------------------- washed-out screen fix
+
+    private View bgShade;
+
+    /** Settings → "Washed-out screen fix": for cheap TN panels that show everything pale and whitish. */
+    private boolean tnFix() { return opt("tnFix", 0, 2) == 1; }
+
+    /** Saturation, then contrast around mid-grey, pulled slightly darker (TN panels lift the blacks). */
+    private static android.graphics.ColorMatrixColorFilter vivid(float sat, float contrast) {
+        android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
+        m.setSaturation(sat);
+        float t = (1f - contrast) * 128f - 6f;
+        m.postConcat(new android.graphics.ColorMatrix(new float[]{
+                contrast, 0, 0, 0, t,
+                0, contrast, 0, 0, t,
+                0, 0, contrast, 0, t,
+                0, 0, 0, 1, 0}));
+        return new android.graphics.ColorMatrixColorFilter(m);
+    }
+
+    /** Applies the fix (or undoes it): GPU color filters on covers and moving backgrounds, darker shade, brighter secondary text. */
+    private void applyTnFix() {
+        boolean on = tnFix();
+        android.graphics.ColorFilter cover = on ? vivid(1.3f, 1.12f) : null, bg = on ? vivid(1.25f, 1.1f) : null;
+        for (ImageView iv : new ImageView[]{art, miniArt, displayArt, idleNowArt}) if (iv != null) iv.setColorFilter(cover);
+        if (aurora != null) aurora.setFilter(bg);
+        if (idleAurora != null) idleAurora.setFilter(bg);
+        bgShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                on ? new int[]{0x40000000, 0x59000000, 0xA6000000} : new int[]{0x1A000000, 0x33000000, 0x80000000}));
+        if (artistText != null) {
+            artistText.setTextColor(on ? Color.WHITE : 0xD9FFFFFF);
+            albumText.setTextColor(on ? 0xCCFFFFFF : 0x80FFFFFF);
+            posText.setTextColor(on ? 0xE6FFFFFF : 0x99FFFFFF);
+            durText.setTextColor(on ? 0xE6FFFFFF : 0x99FFFFFF);
+            miniArtist.setTextColor(on ? 0xE6FFFFFF : 0xB3FFFFFF);
+        }
+        // Re-tone the blurred background for the current song.
+        final Bitmap b = artBitmap;
+        final String url = artUrl;
+        if (b != null) images.execute(new Runnable() {
+            @Override public void run() {
+                final Bitmap blur = backdrop(b, tnFix());
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        if (url == null || !url.equals(artUrl)) return;
+                        backdropBitmap = blur;
+                        showBackdrop(blur);
+                    }
+                });
+            }
+        });
+    }
+
+    /** Current track's cover (full size), shared by Now Playing, display mode and the idle screen. */
+    private Bitmap artBitmap;
+
+    /** Cover change: cross-fade from the old cover with a slight zoom-in, like the background. */
+    private void crossfade(ImageView iv, Bitmap b) {
+        if (iv.getTag() == b) return;
+        iv.setTag(b);
+        BitmapDrawable nd = new BitmapDrawable(getResources(), b);
+        android.graphics.drawable.Drawable old = iv.getDrawable();
+        if (old instanceof android.graphics.drawable.TransitionDrawable)
+            old = ((android.graphics.drawable.TransitionDrawable) old).getDrawable(1);
+        if (old == null || !iv.isShown()) { iv.setImageDrawable(nd); return; }
+        android.graphics.drawable.TransitionDrawable t =
+                new android.graphics.drawable.TransitionDrawable(new android.graphics.drawable.Drawable[]{old, nd});
+        t.setCrossFadeEnabled(true);
+        iv.setImageDrawable(t);
+        t.startTransition(650);
+        iv.setScaleX(0.96f);
+        iv.setScaleY(0.96f);
+        iv.animate().scaleX(1f).scaleY(1f).setDuration(550).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+
+    /** Cross-fades the background to a new blurred cover (or fades it in if there was none). */
+    private void showBackdrop(Bitmap blur) {
+        BitmapDrawable d = new BitmapDrawable(getResources(), blur);
+        d.setFilterBitmap(true);
+        android.graphics.drawable.Drawable old = bgArt.getDrawable();
+        if (old instanceof android.graphics.drawable.TransitionDrawable)
+            old = ((android.graphics.drawable.TransitionDrawable) old).getDrawable(1);
+        bgArt.animate().cancel();
+        if (old == null || bgArt.getAlpha() < 0.5f) {
+            bgArt.setImageDrawable(d);
+            bgArt.setAlpha(0f);
+            bgArt.animate().alpha(1f).setDuration(700).start();
+        } else {
+            android.graphics.drawable.TransitionDrawable t =
+                    new android.graphics.drawable.TransitionDrawable(new android.graphics.drawable.Drawable[]{old, d});
+            t.setCrossFadeEnabled(true);
+            bgArt.setImageDrawable(t);
+            bgArt.setAlpha(1f);
+            t.startTransition(900);
+        }
     }
 
     private void loadInto(final ImageView iv, final String url) {
@@ -2624,6 +3559,10 @@ public class ControllerActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams mw() { return new LinearLayout.LayoutParams(-1, -2); }
+
+    /** setText only when the text really changes: every setText on a wrap_content view re-lays out the whole
+     *  screen, which the 300 ms tick would otherwise do three times a second (visible stutter on old devices). */
+    private static void setT(TextView t, CharSequence s) { if (!TextUtils.equals(t.getText(), s)) t.setText(s); }
 
     /** Frosted-glass panel: translucent fill with a faint light edge, like iPadOS floating bars. */
     private GradientDrawable glass(int radiusDp) {

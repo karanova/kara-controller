@@ -15,7 +15,8 @@ final class Glyphs {
             LOCATION = 14, PERSON = 15, GLOBE = 16, BATTERY = 17, STORAGE = 18, HOME = 19,
             KEYBOARD = 20, DISPLAY = 21, CHECK = 22, PLAY = 23, PAUSE = 24, NEXT = 25, PREV = 26,
             LIST = 27, LYRICS = 28, SHUFFLE = 29, REPEAT = 30, REPEAT_ONE = 31,
-            HEART = 32, HEART_FILL = 33, EXPAND = 34, LIBRARY = 35, BACK = 36, SEARCH = 37, MOON = 38;
+            HEART = 32, HEART_FILL = 33, EXPAND = 34, LIBRARY = 35, BACK = 36, SEARCH = 37, MOON = 38,
+            CLOUD = 39, PARTLY = 40, PARTLY_NIGHT = 41, RAIN = 42, SNOW = 43, STORM = 44, FOG = 45;
 
     private final Paint st = new Paint(Paint.ANTI_ALIAS_FLAG), fl = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -397,7 +398,78 @@ final class Glyphs {
                 c.drawPath(path, st);
                 break;
             }
+            // ---- weather
+            case CLOUD:
+                c.drawPath(cloud(cx, cy, h), st);
+                break;
+            case PARTLY:
+            case PARTLY_NIGHT: {
+                Path cl = cloud(cx + h * 0.18f, cy + h * 0.22f, h * 0.8f);
+                float sx = cx - h * 0.3f, sy = cy - h * 0.3f;
+                c.save();
+                c.clipPath(cl, android.graphics.Region.Op.DIFFERENCE);
+                if (type == PARTLY) {
+                    c.drawCircle(sx, sy, h * 0.28f, fl);
+                    for (int i = 0; i < 8; i++) {
+                        double a = Math.PI / 4 * i;
+                        c.drawLine(sx + (float) Math.cos(a) * h * 0.44f, sy + (float) Math.sin(a) * h * 0.44f,
+                                sx + (float) Math.cos(a) * h * 0.62f, sy + (float) Math.sin(a) * h * 0.62f, st);
+                    }
+                } else {
+                    Path m = new Path();
+                    m.addCircle(sx, sy, h * 0.5f, Path.Direction.CW);
+                    Path cut = new Path();
+                    cut.addCircle(sx + h * 0.28f, sy - h * 0.2f, h * 0.4f, Path.Direction.CW);
+                    m.op(cut, Path.Op.DIFFERENCE);
+                    c.drawPath(m, fl);
+                }
+                c.restore();
+                c.drawPath(cl, st);
+                break;
+            }
+            case RAIN:
+            case SNOW:
+            case STORM: {
+                c.drawPath(cloud(cx, cy - h * 0.28f, h * 0.9f), st);
+                float y0 = cy + h * 0.38f;
+                if (type == RAIN) {
+                    for (int i = -1; i <= 1; i++) {
+                        float x = cx + i * h * 0.42f;
+                        c.drawLine(x + h * 0.1f, y0, x - h * 0.08f, y0 + h * 0.45f, st);
+                    }
+                } else if (type == SNOW) {
+                    for (int i = -1; i <= 1; i++) {
+                        c.drawCircle(cx + i * h * 0.42f, y0 + h * (i == 0 ? 0.36f : 0.14f), h * 0.09f, fl);
+                    }
+                } else {
+                    path.moveTo(cx + h * 0.12f, y0 - h * 0.05f);
+                    path.lineTo(cx - h * 0.16f, y0 + h * 0.28f);
+                    path.lineTo(cx + h * 0.1f, y0 + h * 0.28f);
+                    path.lineTo(cx - h * 0.12f, y0 + h * 0.6f);
+                    c.drawPath(path, st);
+                }
+                break;
+            }
+            case FOG: {
+                c.drawPath(cloud(cx, cy - h * 0.32f, h * 0.8f), st);
+                c.drawLine(cx - h * 0.8f, cy + h * 0.38f, cx + h * 0.6f, cy + h * 0.38f, st);
+                c.drawLine(cx - h * 0.55f, cy + h * 0.72f, cx + h * 0.85f, cy + h * 0.72f, st);
+                break;
+            }
         }
+    }
+
+    /** Cloud outline centered at (cx,cy), half-size h. */
+    private static Path cloud(float cx, float cy, float h) {
+        Path p = new Path();
+        p.addRoundRect(new RectF(cx - h * 0.85f, cy - h * 0.05f, cx + h * 0.85f, cy + h * 0.45f), h * 0.25f, h * 0.25f, Path.Direction.CW);
+        Path q = new Path();
+        q.addCircle(cx - h * 0.38f, cy + h * 0.05f, h * 0.36f, Path.Direction.CW);
+        p.op(q, Path.Op.UNION);
+        q.reset();
+        q.addCircle(cx + h * 0.1f, cy - h * 0.12f, h * 0.5f, Path.Direction.CW);
+        p.op(q, Path.Op.UNION);
+        return p;
     }
 
     /** A view that shows a single glyph. */
